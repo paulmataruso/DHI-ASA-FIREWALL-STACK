@@ -1,0 +1,2 @@
+# GeoLite2-City.mmdb and GeoLite2-ASN.mmdb land here (gitignored).
+# Populate before first start:  bash tools/update-geoip.sh

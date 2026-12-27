@@ -1,0 +1,101 @@
+name: asa-firewall-monitoring
+
+networks:
+  mon:
+    driver: bridge
+
+volumes:
+  loki-data:
+  prometheus-data:
+  grafana-data:
+  vector-data:
+
+services:
+  loki:
+    image: grafana/loki:3.3.0
+    container_name: asa-loki
+    command: -config.file=/etc/loki/loki-config.yaml
+    volumes:
+      - ./loki/loki-config.yaml:/etc/loki/loki-config.yaml:ro
+      - loki-data:/loki
+    ports:
+      - "127.0.0.1:3101:3100"
+    networks: [mon]
+    restart: unless-stopped
+
+  vector:
+    image: timberio/vector:0.44.0-alpine
+    container_name: asa-vector
+    depends_on: [loki]
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - ./vector/geo:/etc/vector/geo:ro
+      - vector-data:/vector-data
+    command: ["--config", "/etc/vector/vector.yaml"]
+    ports:
+      - "0.0.0.0:5514:5514/udp"   # ASA syslog target (host 172.16.0.45:5514)
+      - "0.0.0.0:5514:5514/tcp"
+      - "127.0.0.1:8686:8686"      # vector API (debug)
+    networks: [mon]
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: asa-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9091:9090"
+    networks: [mon]
+    restart: unless-stopped
+
+  asa-exporter:
+    build: ./asa-exporter
+    image: asa-exporter:local
+    container_name: asa-exporter
+    environment:
+      ASA_HOST: "${ASA_HOST:-192.168.99.100}"
+      ASA_USER: "${ASA_USER:-paulmataruso}"
+      ASA_PASS: "${ASA_PASS:-}"
+      ASA_ENABLE_PASS: "${ASA_ENABLE_PASS:-}"
+      SCRAPE_INTERVAL: "${SCRAPE_INTERVAL:-60}"
+      EXPORTER_PORT: "9114"
+    ports:
+      - "127.0.0.1:9114:9114"
+    networks: [mon]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: asa-grafana
+    depends_on: [loki, prometheus]
+    environment:
+      GF_SECURITY_ADMIN_USER: "${GF_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${GF_ADMIN_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_LOG_LEVEL: "warn"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "0.0.0.0:3001:3000"       # Grafana UI
+    networks: [mon]
+    restart: unless-stopped
+
+  jt-gelflow:
+    build: ./jt-gelflow
+    image: jt-gelflow:local
+    container_name: jt-gelflow
+    volumes:
+      - ./jt-gelflow/config.json:/opt/jt-gelflow/config.json
+    ports:
+      - "0.0.0.0:8099:8099"       # JT-GELFLOW web UI (flow / map / globe / sankey)
+    networks: [mon]
+    restart: unless-stopped
+    # Vector ships GELF to jt-gelflow:12201/udp over the 'mon' network.

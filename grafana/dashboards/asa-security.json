@@ -1,0 +1,245 @@
+{
+  "uid": "asa-security",
+  "title": "ASA Firewall — Security",
+  "tags": ["asa", "security"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "editable": true,
+  "time": {"from": "now-6h", "to": "now"},
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "segment",
+        "type": "custom",
+        "label": "Segment",
+        "query": "all : .+,lan : lan,dmz : dmz",
+        "current": {"text": "all", "value": ".+"},
+        "options": [
+          {"text": "all", "value": ".+", "selected": true},
+          {"text": "lan", "value": "lan", "selected": false},
+          {"text": "dmz", "value": "dmz", "selected": false}
+        ],
+        "includeAll": false,
+        "multi": false
+      },
+      {
+        "name": "blocker_ip",
+        "type": "textbox",
+        "label": "Blocker IP (regex)",
+        "description": "Filter the drill-down to a source IP. Use .+ for all, or click a row in Top blocked source IPs.",
+        "query": ".+",
+        "current": {"text": ".+", "value": ".+"},
+        "options": [{"text": ".+", "value": ".+", "selected": true}]
+      },
+      {
+        "name": "blocker_port",
+        "type": "textbox",
+        "label": "Dest port (regex)",
+        "description": "Filter the drill-down to a destination port. Use .+ for all, or click a bar in the ports panel.",
+        "query": ".+",
+        "current": {"text": ".+", "value": ".+"},
+        "options": [{"text": ".+", "value": ".+", "selected": true}]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "stat",
+      "title": "Denies / sec",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0},
+      "targets": [{"refId": "A", "expr": "sum(rate(asa_blocked_total{segment=~\"$segment\"}[$__rate_interval]))", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 1, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "yellow", "value": 50}, {"color": "red", "value": 200}]}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "area", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "type": "stat",
+      "title": "Total denies (range)",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0},
+      "targets": [{"refId": "A", "expr": "sum(count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"}[$__range]))", "datasource": {"type": "loki", "uid": "loki"}, "queryType": "instant"}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "orange"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "type": "stat",
+      "title": "Source countries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0},
+      "targets": [{"refId": "A", "expr": "count(count by (country) (asa_blocked_total{country!=\"\", segment=~\"$segment\"}))", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "type": "stat",
+      "title": "Auth failures (range)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0},
+      "targets": [{"refId": "A", "expr": "sum(increase(asa_events_total{msgid=~\"605004|611102\"}[$__range]))", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "type": "stat",
+      "title": "Config changes (range)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0},
+      "targets": [{"refId": "A", "expr": "sum(increase(asa_events_total{msgid=~\"111008|111010\"}[$__range]))", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "color": {"mode": "fixed", "fixedColor": "purple"}}, "overrides": []},
+      "options": {"colorMode": "value", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+    {
+      "type": "stat",
+      "title": "Threat-detection (range)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0},
+      "targets": [{"refId": "A", "expr": "sum(increase(asa_events_total{msgid=~\"733.*\"}[$__range]))", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "decimals": 0, "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]}}, "overrides": []},
+      "options": {"colorMode": "background", "graphMode": "none", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+
+    {
+      "type": "geomap",
+      "title": "Blocked sources — live map",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 12, "w": 14, "x": 0, "y": 4},
+      "targets": [{"refId": "A", "expr": "sum by (lat, lon, country) (asa_blocked_geo_total{lat!=\"\", segment=~\"$segment\"})", "instant": true, "format": "table", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "transformations": [{"id": "convertFieldType", "options": {"conversions": [{"targetField": "lat", "destinationType": "number"}, {"targetField": "lon", "destinationType": "number"}]}}],
+      "options": {
+        "view": {"id": "zero", "lat": 25, "lon": 0, "zoom": 1.6},
+        "controls": {"showZoom": true, "mouseWheelZoom": true, "showAttribution": true, "showScale": false, "showMeasure": false, "showDebug": false},
+        "basemap": {"type": "xyz", "name": "CARTO dark", "config": {"url": "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png", "attribution": "© OpenStreetMap © CARTO"}},
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Blocked sources",
+            "location": {"mode": "coords", "latitude": "lat", "longitude": "lon"},
+            "config": {
+              "style": {
+                "size": {"field": "Value", "min": 4, "max": 28, "fixed": 6},
+                "color": {"field": "Value", "fixed": "dark-red"},
+                "opacity": 0.65,
+                "symbol": {"fixed": "img/icons/marker/circle.svg", "mode": "fixed"},
+                "textConfig": {"fontSize": 12, "offsetX": 0, "offsetY": 0, "textAlign": "center", "textBaseline": "middle"}
+              },
+              "showLegend": true
+            },
+            "tooltip": true
+          }
+        ]
+      },
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "continuous-YlRd"}}, "overrides": []}
+    },
+    {
+      "type": "bargauge",
+      "title": "Top source countries (blocked)",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 12, "w": 10, "x": 14, "y": 4},
+      "targets": [{"refId": "A", "expr": "topk(12, sum by (country) (asa_blocked_total{country!=\"\", segment=~\"$segment\"}))", "instant": true, "legendFormat": "{{country}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "continuous-YlRd"}}, "overrides": []},
+      "options": {"displayMode": "gradient", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"]}, "showUnfilled": true}
+    },
+
+    {
+      "type": "table",
+      "title": "Top blocked source IPs",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 8, "x": 0, "y": 16},
+      "targets": [{"refId": "A", "expr": "topk(15, sum by (src_ip) (count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"} | src_ip != \"\" [$__range])))", "instant": true, "datasource": {"type": "loki", "uid": "loki"}}],
+      "transformations": [{"id": "organize", "options": {"renameByName": {"Value #A": "Denies", "src_ip": "Source IP"}, "excludeByName": {"Time": true}}}],
+      "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": [{"matcher": {"id": "byName", "options": "Denies"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}}, {"id": "color", "value": {"mode": "continuous-YlRd"}}]}, {"matcher": {"id": "byName", "options": "Source IP"}, "properties": [{"id": "links", "value": [{"title": "Filter drill-down to this source IP", "url": "/d/asa-security?var-blocker_ip=${__value.text}&var-blocker_port=.%2B&var-segment=${segment}&${__url_time_range}"}]}]}]},
+      "options": {"sortBy": [{"displayName": "Denies", "desc": true}]}
+    },
+    {
+      "type": "table",
+      "title": "Top blocked ASNs",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 8, "x": 8, "y": 16},
+      "targets": [{"refId": "A", "expr": "topk(12, sum by (src_as_org) (count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"} | src_as_org != \"\" [$__range])))", "instant": true, "datasource": {"type": "loki", "uid": "loki"}}],
+      "transformations": [{"id": "organize", "options": {"renameByName": {"Value #A": "Denies", "src_as_org": "ASN / Org"}, "excludeByName": {"Time": true}}}],
+      "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": [{"matcher": {"id": "byName", "options": "Denies"}, "properties": [{"id": "custom.cellOptions", "value": {"type": "color-background"}}, {"id": "color", "value": {"mode": "continuous-YlRd"}}]}]},
+      "options": {"sortBy": [{"displayName": "Denies", "desc": true}]}
+    },
+    {
+      "type": "bargauge",
+      "title": "Top denied destination ports",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 8, "x": 16, "y": 16},
+      "targets": [{"refId": "A", "expr": "topk(12, sum by (dst_port) (count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"} | dst_port != \"\" [$__range])))", "instant": true, "legendFormat": "{{dst_port}}", "datasource": {"type": "loki", "uid": "loki"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "continuous-BlPu"}, "links": [{"title": "Filter drill-down to this port", "url": "/d/asa-security?var-blocker_port=${__field.labels.dst_port}&var-blocker_ip=${blocker_ip}&var-segment=${segment}&${__url_time_range}"}]}, "overrides": []},
+      "options": {"displayMode": "gradient", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"]}, "showUnfilled": true}
+    },
+
+    {
+      "type": "timeseries",
+      "title": "Denies/sec by segment",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 26},
+      "targets": [{"refId": "A", "expr": "sum by (segment) (rate(asa_blocked_total{segment=~\"$segment\"}[$__rate_interval]))", "legendFormat": "{{segment}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "custom": {"drawStyle": "line", "fillOpacity": 25, "stacking": {"mode": "normal"}}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
+    },
+    {
+      "type": "piechart",
+      "title": "Deny reasons",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 26},
+      "targets": [{"refId": "A", "expr": "sum by (msg_name) (asa_blocked_total{segment=~\"$segment\"})", "instant": true, "legendFormat": "{{msg_name}}", "datasource": {"type": "prometheus", "uid": "prometheus"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "palette-classic"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "table", "placement": "right", "values": ["value", "percent"]}, "pieType": "donut", "reduceOptions": {"calcs": ["lastNotNull"]}}
+    },
+
+    {
+      "type": "logs",
+      "title": "Auth & admin events (logins, config changes)",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 9, "w": 12, "x": 0, "y": 34},
+      "targets": [{"refId": "A", "expr": "{job=\"asa\", msgid=~\"605004|605005|611101|611102|111008|111010\"}", "datasource": {"type": "loki", "uid": "loki"}}],
+      "options": {"showTime": true, "wrapLogMessage": true, "enableLogDetails": true, "dedupStrategy": "none", "sortOrder": "Descending"}
+    },
+    {
+      "type": "logs",
+      "title": "Threat-detection events",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 9, "w": 12, "x": 12, "y": 34},
+      "targets": [{"refId": "A", "expr": "{job=\"asa\", msgid=~\"733.*\"}", "datasource": {"type": "loki", "uid": "loki"}}],
+      "options": {"showTime": true, "wrapLogMessage": true, "enableLogDetails": true, "dedupStrategy": "none", "sortOrder": "Descending"}
+    },
+    {
+      "type": "logs",
+      "title": "Denied & security log stream",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 43},
+      "targets": [{"refId": "A", "expr": "{job=\"asa\", category=~\"drop|security\", segment=~\"$segment\"}", "datasource": {"type": "loki", "uid": "loki"}}],
+      "options": {"showTime": true, "wrapLogMessage": true, "enableLogDetails": true, "dedupStrategy": "none", "sortOrder": "Descending"}
+    },
+    {"type": "row", "title": "Drill-down — src $blocker_ip : port $blocker_port", "collapsed": false, "gridPos": {"h": 1, "w": 24, "x": 0, "y": 55}},
+    {
+      "type": "bargauge",
+      "title": "Ports denied from selected IP(s)",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 8, "x": 0, "y": 56},
+      "targets": [{"refId": "A", "expr": "topk(20, sum by (dst_port) (count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"} | src_ip=~\"$blocker_ip\" | dst_port != \"\" [$__range])))", "instant": true, "legendFormat": "{{dst_port}}", "datasource": {"type": "loki", "uid": "loki"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "color": {"mode": "continuous-YlRd"}, "links": [{"title": "Filter to this port", "url": "/d/asa-security?var-blocker_port=${__field.labels.dst_port}&var-blocker_ip=${blocker_ip}&var-segment=${segment}&${__url_time_range}"}]}, "overrides": []},
+      "options": {"displayMode": "gradient", "orientation": "horizontal", "reduceOptions": {"calcs": ["lastNotNull"]}, "showUnfilled": true}
+    },
+    {
+      "type": "timeseries",
+      "title": "Denies over time for selection",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 16, "x": 8, "y": 56},
+      "targets": [{"refId": "A", "expr": "sum(count_over_time({job=\"asa\", category=\"drop\", segment=~\"$segment\"} | src_ip=~\"$blocker_ip\" | dst_port=~\"$blocker_port\" [$__interval]))", "legendFormat": "denies", "datasource": {"type": "loki", "uid": "loki"}}],
+      "fieldConfig": {"defaults": {"unit": "short", "custom": {"drawStyle": "bars", "fillOpacity": 70}, "color": {"mode": "fixed", "fixedColor": "red"}}, "overrides": []},
+      "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "single"}}
+    },
+    {
+      "type": "logs",
+      "title": "Denied events — src $blocker_ip : port $blocker_port",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 66},
+      "targets": [{"refId": "A", "expr": "{job=\"asa\", category=\"drop\", segment=~\"$segment\"} | src_ip=~\"$blocker_ip\" | dst_port=~\"$blocker_port\"", "datasource": {"type": "loki", "uid": "loki"}}],
+      "options": {"showTime": true, "wrapLogMessage": true, "enableLogDetails": true, "dedupStrategy": "none", "sortOrder": "Descending"}
+    }
+  ]
+}

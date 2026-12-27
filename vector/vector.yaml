@@ -1,0 +1,317 @@
+data_dir: /vector-data
+
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
+# Local GeoIP databases (DB-IP Lite, public data; lookups happen in-container,
+# no IP/device data is ever sent to an external service).
+enrichment_tables:
+  geoip_city:
+    type: geoip
+    path: /etc/vector/geo/GeoLite2-City.mmdb
+    locale: en
+  geoip_asn:
+    type: geoip
+    path: /etc/vector/geo/GeoLite2-ASN.mmdb
+
+sources:
+  asa_syslog_udp:
+    type: socket
+    mode: udp
+    address: 0.0.0.0:5514
+    max_length: 102400
+    decoding:
+      codec: bytes
+  asa_syslog_tcp:
+    type: socket
+    mode: tcp
+    address: 0.0.0.0:5514
+    decoding:
+      codec: bytes
+  vector_internal:
+    type: internal_metrics
+
+transforms:
+  asa_parse:
+    type: remap
+    inputs:
+      - asa_syslog_udp
+      - asa_syslog_tcp
+    source: |
+      raw = to_string(.message) ?? ""
+      .asa_raw = raw
+      .fwhost = to_string(.host) ?? "asa"
+
+      parsed, err = parse_regex(raw, r'%(?:ASA|FTD|ASASM)-(?P<sev>\d)-(?P<msgid>\d+):\s*(?P<text>.*)')
+      if err != null {
+        .asa_msgid = "unparsed"
+        .asa_sev = "6"
+        .asa_text = raw
+      } else {
+        .asa_msgid = parsed.msgid
+        .asa_sev = parsed.sev
+        .asa_text = parsed.text
+      }
+
+      .asa_msgid = to_string(.asa_msgid)
+      .asa_sev = to_string(.asa_sev)
+      .asa_text = to_string(.asa_text)
+
+      sevmap = {"0":"emerg","1":"alert","2":"crit","3":"err","4":"warn","5":"notice","6":"info","7":"debug"}
+      .severity = get(sevmap, [.asa_sev]) ?? "info"
+
+      .category = "other"
+      drops = ["106023","106100","106001","106006","106007","106014","106015","106021","313001","313004","313005","710003","710005"]
+      if includes(drops, .asa_msgid) { .category = "drop" }
+      if starts_with(.asa_msgid, "302") { .category = "traffic" }
+      if starts_with(.asa_msgid, "713") || starts_with(.asa_msgid, "750") || starts_with(.asa_msgid, "751") || starts_with(.asa_msgid, "602") { .category = "vpn" }
+      if includes(["111008","111010","605005","611101","605004","733100","106016"], .asa_msgid) || starts_with(.asa_msgid, "4") { .category = "security" }
+
+      .segment = "other"
+      lt = downcase(.asa_text)
+      if contains(lt, "lan-outside") || contains(lt, "lan-inside") { .segment = "lan" }
+      if contains(lt, "dmz-outside") || contains(lt, "dmz-inside") { .segment = "dmz" }
+
+      msgnames = {
+        "302013":"Built TCP conn","302014":"Teardown TCP conn",
+        "302015":"Built UDP conn","302016":"Teardown UDP conn",
+        "302017":"Built GRE conn","302018":"Teardown GRE conn",
+        "302020":"Built ICMP conn","302021":"Teardown ICMP conn",
+        "302035":"Built SCTP conn","302036":"Teardown SCTP conn",
+        "302303":"Built TCP state-bypass conn","302304":"Teardown TCP state-bypass conn",
+        "305011":"Built NAT translation","305012":"Teardown NAT translation",
+        "609001":"Built local-host","609002":"Teardown local-host",
+        "106001":"Inbound TCP denied","106006":"Deny inbound UDP",
+        "106007":"Deny inbound UDP (DNS)","106014":"Deny inbound ICMP",
+        "106015":"Deny TCP (no connection)","106016":"Deny IP spoof",
+        "106021":"Deny reverse-path (anti-spoof)","106023":"Deny by ACL",
+        "106100":"ACL per-flow hit","313001":"Denied ICMP",
+        "313004":"Denied ICMP to device","313005":"No conn for ICMP error",
+        "419001":"Drop TCP (flow denied)","419002":"Duplicate TCP SYN",
+        "710003":"Access to device denied by ACL","710005":"Request to device discarded",
+        "733100":"Threat-detection rate exceeded","733101":"Threat-detection host",
+        "733102":"Threat-detection scanning","733103":"Threat-detection scanning",
+        "111008":"Admin ran command","111010":"Admin config change",
+        "605004":"Login denied","605005":"Login permitted",
+        "611101":"User auth succeeded","611102":"User auth failed",
+        "302034":"Teardown ICMP error conn","199010":"IPS signature alert",
+        "713119":"IKE phase 1 complete","713120":"IKE phase 2 complete",
+        "713228":"IKE assigned private addr","751024":"IKEv2 SA up",
+        "750001":"IKEv2 received packet","602303":"IPsec SA created","602304":"IPsec SA deleted",
+        "322004":"No mgmt IP for TFW drop"
+      }
+      mn = get!(msgnames, [.asa_msgid])
+      if mn == null { .msg_name = "ASA-" + .asa_msgid } else { .msg_name = mn }
+
+      ips = parse_regex_all(.asa_text, r'(?P<ip>\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?:/(?P<port>\d+))?') ?? []
+      if length(ips) >= 1 {
+        .src_ip = ips[0].ip
+        if ips[0].port != null { .src_port = ips[0].port }
+      }
+      if length(ips) >= 2 {
+        .dst_ip = ips[1].ip
+        if ips[1].port != null { .dst_port = ips[1].port }
+      }
+
+      .bytes = 0
+      bts, berr = parse_regex(.asa_text, r'bytes (?P<bytes>\d+)')
+      if berr == null { .bytes = to_int(bts.bytes) ?? 0 }
+
+      aclm, aerr = parse_regex(.asa_text, r'access-(?:group|list) "?(?P<acl>[A-Za-z0-9_\-]+)"?')
+      if aerr == null { .acl = aclm.acl }
+
+      # GeoIP enrichment of the source IP (local mmdb lookups).
+      if exists(.src_ip) {
+        gc, gce = get_enrichment_table_record("geoip_city", {"ip": .src_ip})
+        if gce == null {
+          cc = gc.country_code
+          if cc != null && cc != "" { .src_country = cc }
+          cy = gc.city_name
+          if cy != null && cy != "" { .src_city = cy }
+          la = gc.latitude
+          lo = gc.longitude
+          if la != null && lo != null {
+            laf = to_float(la) ?? 0.0
+            lof = to_float(lo) ?? 0.0
+            .src_lat = laf
+            .src_lon = lof
+            .src_lat_r = to_string(round(laf))
+            .src_lon_r = to_string(round(lof))
+            .src_geo = to_string(laf) + "," + to_string(lof)
+          }
+        }
+        ga, gae = get_enrichment_table_record("geoip_asn", {"ip": .src_ip})
+        if gae == null {
+          an = ga.autonomous_system_number
+          if an != null { .src_asn = "AS" + to_string!(an) }
+          ao = ga.autonomous_system_organization
+          if ao != null && ao != "" { .src_as_org = ao }
+        }
+      }
+
+  asa_events_metric:
+    type: log_to_metric
+    inputs:
+      - asa_parse
+    metrics:
+      - type: counter
+        field: asa_msgid
+        name: events_total
+        namespace: asa
+        tags:
+          msgid: "{{asa_msgid}}"
+          msg_name: "{{msg_name}}"
+          severity: "{{severity}}"
+          category: "{{category}}"
+          segment: "{{segment}}"
+          host: "{{fwhost}}"
+
+  asa_bytes_metric:
+    type: log_to_metric
+    inputs:
+      - asa_parse
+    metrics:
+      - type: counter
+        field: bytes
+        name: bytes_total
+        namespace: asa
+        increment_by_value: true
+        tags:
+          segment: "{{segment}}"
+          host: "{{fwhost}}"
+
+  # Blocked/denied events only -> per-country counter for the security map.
+  drops_only:
+    type: filter
+    inputs:
+      - asa_parse
+    condition: '.category == "drop"'
+
+  asa_blocked_metric:
+    type: log_to_metric
+    inputs:
+      - drops_only
+    metrics:
+      - type: counter
+        field: asa_msgid
+        name: blocked_total
+        namespace: asa
+        tags:
+          country: "{{src_country}}"
+          segment: "{{segment}}"
+          msgid: "{{asa_msgid}}"
+          msg_name: "{{msg_name}}"
+          host: "{{fwhost}}"
+
+  asa_geo_metric:
+    type: log_to_metric
+    inputs:
+      - drops_only
+    metrics:
+      - type: counter
+        field: asa_msgid
+        name: blocked_geo_total
+        namespace: asa
+        tags:
+          lat: "{{src_lat_r}}"
+          lon: "{{src_lon_r}}"
+          country: "{{src_country}}"
+          segment: "{{segment}}"
+          host: "{{fwhost}}"
+
+  # Shape denied flows into GELF for jt-gelflow (real-time flow/map/globe/sankey).
+  gelf_prep:
+    type: remap
+    inputs:
+      - drops_only
+    source: |
+      txt = .asa_text
+      b = .bytes
+      sip = .src_ip
+      dip = .dst_ip
+      geo = .src_geo
+      dport = .dst_port
+      sport = .src_port
+      msgn = .msg_name
+      . = {"host": "asa-fw", "protocol_name": "deny"}
+      .short_message = txt
+      .network_bytes = b
+      .event = msgn
+      if sip != null { .source_ip = sip }
+      if dip != null { .destination_ip = dip }
+      if geo != null { .source_ip_geolocation = geo }
+      if dport != null { .destination_port = dport }
+      if sport != null { .source_port = sport }
+
+  # Keep every non-traffic line (drops, security, vpn, other) in full ...
+  loki_keep:
+    type: filter
+    inputs:
+      - asa_parse
+    condition: '.category != "traffic"'
+
+  # ... but 1% sample the high-volume connection build/teardown lines.
+  # (Metrics in asa_events_metric still count 100% of traffic, losslessly.)
+  loki_traffic:
+    type: filter
+    inputs:
+      - asa_parse
+    condition: '.category == "traffic"'
+
+  loki_traffic_sampled:
+    type: sample
+    inputs:
+      - loki_traffic
+    rate: 100
+
+sinks:
+  loki:
+    type: loki
+    inputs:
+      - loki_keep
+      - loki_traffic_sampled
+    endpoint: http://loki:3100
+    labels:
+      job: asa
+      host: "{{ fwhost }}"
+      severity: "{{ severity }}"
+      category: "{{ category }}"
+      segment: "{{ segment }}"
+      msgid: "{{ asa_msgid }}"
+      country: "{{ src_country }}"
+    structured_metadata:
+      src_ip: "{{ src_ip }}"
+      dst_ip: "{{ dst_ip }}"
+      src_port: "{{ src_port }}"
+      dst_port: "{{ dst_port }}"
+      acl: "{{ acl }}"
+      msg_name: "{{ msg_name }}"
+      src_asn: "{{ src_asn }}"
+      src_as_org: "{{ src_as_org }}"
+      src_city: "{{ src_city }}"
+      src_lat: "{{ src_lat }}"
+      src_lon: "{{ src_lon }}"
+    encoding:
+      codec: text
+
+  gelf:
+    type: socket
+    inputs:
+      - gelf_prep
+    mode: udp
+    address: jt-gelflow:12201
+    encoding:
+      codec: gelf
+
+  prometheus:
+    type: prometheus_exporter
+    inputs:
+      - asa_events_metric
+      - asa_bytes_metric
+      - asa_blocked_metric
+      - asa_geo_metric
+      - vector_internal
+    address: 0.0.0.0:9598
+    default_namespace: vector
+    flush_period_secs: 600

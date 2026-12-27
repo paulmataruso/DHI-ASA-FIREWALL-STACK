@@ -1,0 +1,13 @@
+# secrets — never commit real credentials
+.env
+
+# python
+*.pyc
+__pycache__/
+
+# MaxMind GeoLite2 databases — large & licensed.
+# Fetch on the host with:  bash tools/update-geoip.sh
+vector/geo/*.mmdb
+
+# OS cruft
+.DS_Store
