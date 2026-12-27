@@ -5,6 +5,9 @@ A fully dockerized monitoring stack for the Cisco Firepower **FPR-2130 / ASA**
 security events, traffic, connections, and interface/CPU/memory health**, split
 into **LAN** and **DMZ** views.
 
+> **Deploying on a new host? See [INSTALL.md](INSTALL.md)** for the full
+> step-by-step guide (prerequisites, `.env`, GeoIP, ASA config, verify, tuning).
+
 ## Stack
 
 ```
